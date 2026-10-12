@@ -43,7 +43,7 @@ def generate_launch_description():
         DeclareLaunchArgument('log_serialize', default_value='yaml'),
         DeclareLaunchArgument('log_level', default_value='INFO'),
         DeclareLaunchArgument('use_sim_time', default_value='False'),
-        DeclareLaunchArgument('enable_clear_imports', default_value='False',
+        DeclareLaunchArgument('enable_clear_imports', default_value='True',
                               description='Delete behavior-specific module imports after execution.'),
         Node(
             name='behavior', package='flexbe_onboard', executable='start_behavior', output='screen',

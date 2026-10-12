@@ -46,6 +46,7 @@ from flexbe_core.core.topics import Topics
 from flexbe_core.proxy import ProxySubscriberCached
 
 from flexbe_msgs.msg import BehaviorLog, BehaviorModification, BehaviorSelection, BehaviorSync, BEStatus
+from flexbe_msgs.msg import UserdataInfo
 
 from flexbe_onboard import FlexbeOnboard
 
@@ -949,6 +950,33 @@ class TestOnboardCleanup(unittest.TestCase):
         self.assertFalse(filtered_response.success)
         self.assertEqual("Found 0 occurrences of 'missing' from be='fake_sm'", filtered_response.message)
         self.assertEqual([], filtered_response.userdata)
+
+    def test_userdata_callback_serves_last_finished_behavior_when_idle(self):
+        """After a behavior ends, the service should return its final userdata snapshot."""
+        onboard = object.__new__(FlexbeOnboard)
+        onboard.be = None
+        onboard._last_userdata = ('fake_sm', [UserdataInfo(state='fake_sm', key='foo', type='int', data='7'),
+                                              UserdataInfo(state='fake_sm', key='bar', type='str', data='x')])
+
+        class _Request:
+
+            def __init__(self, userdata_key):
+                self.userdata_key = userdata_key
+
+        class _Response:
+
+            def __init__(self):
+                self.success = False
+                self.message = ''
+                self.userdata = []
+
+        with patch('flexbe_onboard.flexbe_onboard.Logger.localdebug'):
+            response = onboard._userdata_callback(_Request(''), _Response())
+            filtered = onboard._userdata_callback(_Request('foo'), _Response())
+        self.assertTrue(response.success)
+        self.assertEqual(2, len(response.userdata))
+        self.assertIn("(finished)", response.message)
+        self.assertEqual(['foo'], [ud.key for ud in filtered.userdata])
 
     def test_report_prepare_failure_clears_imports_and_behavior_artifacts_when_requested(self):
         """Preparation failures should publish status and honor cleanup flags."""

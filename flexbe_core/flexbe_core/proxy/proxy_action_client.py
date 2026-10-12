@@ -681,7 +681,10 @@ class ProxyActionClient:
         warning_sent = wait_duration > 2.0 and warning_event.is_set()
 
         if not available:
-            Logger.logerr(f"Action client/server '{topic}' is not available - timed out after {wait_duration:.3f} seconds!")
+            if wait_duration > 0.0:
+                Logger.logerr(f"Action client/server '{topic}' is not available - timed out after {wait_duration:.3f} seconds!")
+            else:
+                Logger.logwarn(f"Action client/server '{topic}' is not available at construction - timed out after 0.000 seconds.")
             return False
 
         if warning_sent:

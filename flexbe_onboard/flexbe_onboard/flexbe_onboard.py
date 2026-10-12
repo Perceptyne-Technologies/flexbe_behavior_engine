@@ -82,6 +82,7 @@ class FlexbeOnboard(Node):
         Logger.initialize(self)
 
         self.be = None
+        self._last_userdata = None  # (behavior name, [UserdataInfo]) of the last finished behavior
         self.executor = None
         self._tracked_imports = []
         # prepare temp folder
@@ -122,7 +123,7 @@ class FlexbeOnboard(Node):
         try:
             self._enable_clear_imports = self.get_parameter('enable_clear_imports').get_parameter_value()
         except ParameterNotDeclaredException:
-            self.declare_parameter('enable_clear_imports', False)
+            self.declare_parameter('enable_clear_imports', True)
             self._enable_clear_imports = self.get_parameter('enable_clear_imports').get_parameter_value()
 
         self._trigger_ready = True
@@ -363,6 +364,7 @@ class FlexbeOnboard(Node):
             self._running = True
             self._starting = False  # Now allow a new start requests
             self.be = be
+            self._last_userdata = None
             self._run_state_event.set()
 
             result = None
@@ -406,6 +408,12 @@ class FlexbeOnboard(Node):
                 # Keep broad catch to prevent behavior thread crashes; narrow after execution-path audit.
                 result = self._report_execution_failure(exc, result)
             finally:
+                try:
+                    self._last_userdata = (be._state_machine._name,
+                                           self._collect_userdata(be._state_machine))
+                except Exception as exc:  # never let a bad __str__ break teardown
+                    Logger.localwarn(f'Could not snapshot final userdata: {exc}')
+                    self._last_userdata = None
                 # Release self.be immediately so the heartbeat reverts to idle while cleanup runs.
                 # The local `be` variable retains the reference for cleanup below.
                 self.be = None
@@ -435,44 +443,54 @@ class FlexbeOnboard(Node):
             self._run_state_event.set()
 
     def _userdata_callback(self, request, response):
-        userdata = []
         be = self.be
         state_machine = be._state_machine if be is not None else None
         if state_machine is not None:
-            # get userdata from top-level behavior
-            if state_machine._userdata:
-                for key, data in state_machine._userdata._data.items():
-                    # add userdata if it fits to the requested key (get all userdata for empty string)
-                    if request.userdata_key in ('', key):
-                        userdata.append(UserdataInfo(state=state_machine._name,
-                                                     key=str(key),
-                                                     type=type(data).__name__,
-                                                     data=str(data)))
-            # get userdata from sub-behaviors
-            userdata = self._get_userdata_from_whole_sm(state_machine, userdata,
-                                                        request.userdata_key,
-                                                        str(state_machine._name) + '/')
-
-            if len(userdata) > 0:
-                # also print in terminal (better readability for complex message types)
-                Logger.localinfo(
-                    f'GetUserdata Service: Found {len(userdata)} '
-                    f"occurrences of key='{request.userdata_key}' "
-                    f"from be='{state_machine._name}'"
-                )
-                for ud in userdata:
-                    Logger.localinfo(f"\tuser data key={ud.key}:\n{ud.data}\n{10 * '-'}")
-                Logger.localinfo(f"{10 * '='} End get user data {10 * '='}")
-                response.success = True
-            else:
+            userdata = self._collect_userdata(state_machine, request.userdata_key)
+            be_name = state_machine._name
+        else:
+            # Serve the final values of the last behavior until the next one starts,
+            # so clients polling during execution do not miss the last writes.
+            last = getattr(self, '_last_userdata', None)
+            if last is None:
                 response.success = False
-            response.message = (f"Found {len(userdata)} occurrences of '{request.userdata_key}' "
-                                f"from be='{state_machine._name}'")
-            response.userdata = userdata
+                response.message = 'no state_machine running'
+                return response
+            be_name = f'{last[0]} (finished)'
+            userdata = [ud for ud in last[1] if request.userdata_key in ('', ud.key)]
+
+        if len(userdata) > 0:
+            # also print in terminal (better readability for complex message types)
+            Logger.localdebug(
+                f'GetUserdata Service: Found {len(userdata)} '
+                f"occurrences of key='{request.userdata_key}' "
+                f"from be='{be_name}'"
+            )
+            for ud in userdata:
+                Logger.localdebug(f"\tuser data key={ud.key}:\n{ud.data}\n{10 * '-'}")
+            response.success = True
         else:
             response.success = False
-            response.message = 'no state_machine running'
+        response.message = (f"Found {len(userdata)} occurrences of '{request.userdata_key}' "
+                            f"from be='{be_name}'")
+        response.userdata = userdata
         return response
+
+    def _collect_userdata(self, state_machine, userdata_key=''):
+        userdata = []
+        # get userdata from top-level behavior
+        if state_machine._userdata:
+            # list() snapshot: the behavior thread may write userdata while we iterate
+            for key, data in list(state_machine._userdata._data.items()):
+                # add userdata if it fits to the requested key (get all userdata for empty string)
+                if userdata_key in ('', key):
+                    userdata.append(UserdataInfo(state=state_machine._name,
+                                                 key=str(key),
+                                                 type=type(data).__name__,
+                                                 data=str(data)))
+        # get userdata from sub-behaviors
+        return self._get_userdata_from_whole_sm(state_machine, userdata, userdata_key,
+                                                str(state_machine._name) + '/')
 
     # ==================================== #
     # Preparation of new behavior requests #
@@ -786,11 +804,11 @@ class FlexbeOnboard(Node):
 
     def _get_userdata_from_whole_sm(self, state_machine, userdata, userdata_key, path):
         # iterate recursively through all sub-behaviors
-        for subbehavior in state_machine._states:
+        for subbehavior in list(state_machine._states):
             # check if userdata available
             if isinstance(subbehavior, StateMachine):
                 if subbehavior._userdata:
-                    for key, data in subbehavior._userdata._data.items():
+                    for key, data in list(subbehavior._userdata._data.items()):
                         # add userdata if fits to the requested key (get all userdata for empty string)
                         if userdata_key in ('', key):
                             userdata.append(UserdataInfo(state=path + subbehavior.name + '/',

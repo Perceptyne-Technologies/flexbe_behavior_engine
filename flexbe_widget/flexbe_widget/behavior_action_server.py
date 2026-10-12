@@ -290,7 +290,10 @@ class BehaviorActionServer:
             self._node.get_logger().info("Finished behavior execution with result '%s'!" % result)
             if result == 'preempted':
                 if self._has_active_goal():
-                    self._current_goal.canceled()
+                    if self._current_goal.is_cancel_requested:
+                        self._current_goal.canceled()
+                    else:
+                        self._current_goal.abort()
                 self.outcome = 'preempted'
                 self.clean_me()
             else:
