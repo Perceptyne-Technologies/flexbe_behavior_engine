@@ -34,11 +34,29 @@ from threading import Event, Lock, Timer
 from action_msgs.msg import GoalStatus
 from action_msgs.srv import CancelGoal
 
+from flexbe_core import wake
 from flexbe_core.core.exceptions import ProxyAvailabilityError, ProxyTypeError, ShutdownError
 from flexbe_core.logger import Logger
 
-from rclpy.action import ActionClient
+from rclpy.action import ActionClient as _RclpyActionClient
 from rclpy.duration import Duration
+
+
+class ActionClient(_RclpyActionClient):
+    """
+    rclpy ActionClient that is safe to create while the executor spins on another thread.
+
+    rclpy's ActionClient.__init__ registers the client with the node (add_waitable) before it creates
+    self._lock, and the executor's get_num_entities() takes that lock. The proxies create clients on the
+    behavior thread while the onboard's executor spins, so an executor pass in that window raised
+    AttributeError and shut the onboard down. Creating the lock first closes the window; rclpy then
+    replaces it with its own before the client is used.
+    """
+
+    def __init__(self, *args, **kwargs):
+        """Create the lock, then the rclpy client."""
+        self._lock = Lock()
+        super().__init__(*args, **kwargs)
 
 
 class ProxyActionClient:
@@ -276,9 +294,11 @@ class ProxyActionClient:
             ProxyActionClient._feedback[topic] = None
             ProxyActionClient._has_active_goal[topic] = True
             ProxyActionClient._current_goal[topic] = future
+            # The state sending the goal (if any) is woken when its result or a rejection arrives.
             future.add_done_callback(partial(ProxyActionClient._done_callback,
                                              topic=topic,
-                                             client_generation=client_generation))
+                                             client_generation=client_generation,
+                                             owner=wake.executing_state()))
         except Exception:
             ProxyActionClient._result[topic] = previous_result
             ProxyActionClient._feedback[topic] = previous_feedback
@@ -288,18 +308,21 @@ class ProxyActionClient:
             raise
 
     @classmethod
-    def _done_callback(cls, future, topic, client_generation):
+    def _done_callback(cls, future, topic, client_generation, owner=None):
         if cls._is_shutting_down or not cls._matches_client_generation(topic, client_generation):
             return
+        accepted = False
         try:
             goal_handle = future.result()
             if goal_handle.accepted:
+                accepted = True
                 result = goal_handle.get_result_async()
                 if ProxyActionClient._result_status.get(topic) != GoalStatus.STATUS_CANCELING:
                     ProxyActionClient._result_status[topic] = GoalStatus.STATUS_ACCEPTED
                 result.add_done_callback(partial(ProxyActionClient._result_callback,
                                                  topic=topic,
-                                                 client_generation=client_generation))
+                                                 client_generation=client_generation,
+                                                 owner=owner))
             else:
                 ProxyActionClient._result_status[topic] = GoalStatus.STATUS_ABORTED
                 ProxyActionClient._has_active_goal[topic] = False
@@ -310,9 +333,11 @@ class ProxyActionClient:
             ProxyActionClient._has_active_goal[topic] = False
             ProxyActionClient._current_goal[topic] = None
             Logger.localwarn(f"Goal completion callback for '{topic}' failed: {type(exc).__name__} - {exc}")
+        if not accepted:
+            wake.notify(owner)  # rejected or failed: the state can react now
 
     @classmethod
-    def _result_callback(cls, future, topic, client_generation):
+    def _result_callback(cls, future, topic, client_generation, owner=None):
         if cls._is_shutting_down or not cls._matches_client_generation(topic, client_generation):
             return
         try:
@@ -325,6 +350,7 @@ class ProxyActionClient:
             Logger.localwarn(f"Result callback for '{topic}' failed: {type(exc).__name__} - {exc}")
         ProxyActionClient._has_active_goal[topic] = False
         ProxyActionClient._current_goal[topic] = None
+        wake.notify(owner)  # result stored: wake the state that sent the goal
 
     @classmethod
     def _feedback_callback(cls, topic, feedback, client_generation):

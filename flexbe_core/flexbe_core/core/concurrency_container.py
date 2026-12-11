@@ -37,6 +37,7 @@ It synchronizes its current state with the mirror and supports some control mech
 from sys import maxsize as MAX_SIZE
 import traceback
 
+from flexbe_core import wake
 from flexbe_core.core.event_state import EventState
 from flexbe_core.core.exceptions import StateError, StateMachineError, UserDataError
 from flexbe_core.core.lockable_state_machine import LockableStateMachine
@@ -71,12 +72,24 @@ class ConcurrencyContainer(OperatableStateMachine):
 
     @property
     def target_wakeup_ns(self):
-        """Return the earliest absolute wakeup time across active child states."""
+        """Return the earliest absolute wakeup time across child states that are still running."""
+        # Branches that already returned an outcome are not executed again until the container is re-entered;
+        # their last tick time lies in the past and would keep the behavior thread from ever sleeping.
         target_wakeup_ns = MAX_SIZE  # Absurdly large for our use
         for state in self._states:
+            if self._returned_outcomes.get(state.name) is not None:
+                continue
             target_wakeup_ns = min(target_wakeup_ns, state.target_wakeup_ns)
 
         return target_wakeup_ns
+
+    @property
+    def wake_requested(self):
+        """Return True if a running branch has something new to handle (see flexbe_core.wake)."""
+        if wake.wake_all_active:
+            return True
+        return any(getattr(state, 'wake_requested', False) for state in self._states
+                   if self._returned_outcomes.get(state.name) is None)
 
     @property
     def current_state(self):
@@ -219,8 +232,10 @@ class ConcurrencyContainer(OperatableStateMachine):
                 continue  # other state has priority
 
             now_ns = RosState._current_execution_time_ns
-            if state.target_wakeup_ns <= now_ns or self._manual_transition_requested is not None:  # ready to execute
-                # Execute if we have a pending manual transition command or state tic rate elapsed
+            if (state.target_wakeup_ns <= now_ns or self._manual_transition_requested is not None
+                    or getattr(state, 'wake_requested', False)):  # ready to execute
+                # Execute if we have a pending manual transition command, the state tic rate elapsed,
+                # or something the branch waits for arrived (flexbe_core.wake)
                 out = self._execute_single_state(state)
                 self._returned_outcomes[state.name] = out
 

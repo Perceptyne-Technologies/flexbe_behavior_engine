@@ -32,6 +32,7 @@
 """A state machine that can be preempted."""
 import threading
 
+from flexbe_core import wake
 from flexbe_core.core.lockable_state_machine import LockableStateMachine
 from flexbe_core.core.preemptable_state import PreemptableState
 from flexbe_core.core.ros_state import RosState
@@ -81,6 +82,7 @@ class PreemptableStateMachine(LockableStateMachine):
             Logger.localinfo(f'Preempting {self.name}!')
 
         PreemptableState.preempt = True
+        wake.notify_all()
 
     @staticmethod
     def add(label, state, transitions, remapping=None):
@@ -96,6 +98,7 @@ class PreemptableStateMachine(LockableStateMachine):
         """Spin the execute loop for preemptable portion."""
         outcome = None
         while rclpy.ok(context=rclpy_context):
+            wake.begin_tick()
             RosState._current_execution_time_ns = self._node.get_clock().now().nanoseconds
 
             command_msg = self._sub.peek_if_buffered(Topics._CMD_TRANSITION_TOPIC)
@@ -108,6 +111,8 @@ class PreemptableStateMachine(LockableStateMachine):
                 self.on_exit(userdata)  # Call to preempt any active states
                 Logger.logerr(f"Exception in '{self.name}' - {exc}")
                 return None
+            finally:
+                wake.end_tick()
 
             if command_msg is not None:
                 command_msg2 = self._sub.peek_if_buffered(Topics._CMD_TRANSITION_TOPIC)

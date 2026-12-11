@@ -31,6 +31,7 @@
 
 """EventState."""
 
+from flexbe_core import wake
 from flexbe_core.core.operatable_state import OperatableState
 from flexbe_core.core.preemptable_state import PreemptableState
 from flexbe_core.core.priority_container import PriorityContainer
@@ -64,6 +65,14 @@ class EventState(OperatableState):
         self._last_outcome = None
 
     def _event_execute(self, *args, **kwargs):
+        # Requests sent from on_enter/execute/on_exit belong to this state: their answers wake it (flexbe_core.wake).
+        previous = wake.set_executing_state(self)
+        try:
+            return self._event_execute_body(*args, **kwargs)
+        finally:
+            wake.set_executing_state(previous)
+
+    def _event_execute_body(self, *args, **kwargs):
         if self._is_controlled and self._sub.has_msg(Topics._CMD_PAUSE_TOPIC):
             msg = self._sub.get_last_msg(Topics._CMD_PAUSE_TOPIC)
             self._sub.remove_last_msg(Topics._CMD_PAUSE_TOPIC)
@@ -95,6 +104,7 @@ class EventState(OperatableState):
             self._skipped = False
             self.on_resume(*args, **kwargs)
 
+        self._wake_requested = False  # cleared before reading results; a later answer sets it again
         self._last_execution = EventState._node.get_clock().now()
         self._last_execution_ns = self._last_execution.nanoseconds
         outcome = self.__execute(*args, **kwargs)

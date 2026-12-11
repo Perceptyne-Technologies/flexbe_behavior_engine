@@ -30,6 +30,7 @@
 
 
 """A state machine to interface with ROS."""
+from flexbe_core import wake
 from flexbe_core.core.state_machine import StateMachine
 from flexbe_core.proxy import ProxyPublisher, ProxySubscriberCached
 
@@ -72,9 +73,14 @@ class RosStateMachine(StateMachine):
         if target_wakeup_ns is None:
             return
 
-        sleep_duration_ns = target_wakeup_ns - self._node.get_clock().now().nanoseconds
-        if sleep_duration_ns > 0:
-            self._node.get_clock().sleep_for(Duration(nanoseconds=int(sleep_duration_ns)), context=context)
+        clock = self._node.get_clock()
+        sleep_duration_ns = target_wakeup_ns - clock.now().nanoseconds
+        if wake.enabled and not getattr(clock, 'ros_time_is_active', False):
+            # Wall-clock time: sleep until the next tick, but wake early when a result or command arrives.
+            wake.wait(sleep_duration_ns * 1e-9)
+        elif sleep_duration_ns > 0:
+            # Simulated time: keep FlexBE's clock-based sleep (results are then seen at the next tick).
+            clock.sleep_for(Duration(nanoseconds=int(sleep_duration_ns)), context=context)
 
     def _enable_ros_control(self):
         if not self._is_controlled:

@@ -31,6 +31,7 @@
 
 """A state to interface with ROS."""
 
+from flexbe_core import wake
 from flexbe_core.core.state import State
 from flexbe_core.core.topics import Topics
 from flexbe_core.logger import Logger
@@ -88,6 +89,12 @@ class RosState(State):
 
         self._last_execution = None
         self._last_execution_ns = None
+        self._wake_requested = False  # set by flexbe_core.wake.notify() when this state's request is answered
+
+    @property
+    def wake_requested(self):
+        """Return True if something this state waits for arrived since its last execute (see flexbe_core.wake)."""
+        return self._wake_requested or wake.wake_all_active
 
     @property
     def target_wakeup_ns(self):

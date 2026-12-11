@@ -126,6 +126,15 @@ class FlexbeOnboard(Node):
             self.declare_parameter('enable_clear_imports', True)
             self._enable_clear_imports = self.get_parameter('enable_clear_imports').get_parameter_value()
 
+        # The behavior thread and the ROS callback thread share Python's GIL. With the default 5 ms switch
+        # interval, busy callbacks (or state code) delay the behavior thread's reaction to a result by up to
+        # several intervals; 1 ms keeps that small at a negligible cost. 0 keeps Python's default.
+        if not self.has_parameter('gil_switch_interval_s'):
+            self.declare_parameter('gil_switch_interval_s', 0.001)
+        switch_interval_s = self.get_parameter('gil_switch_interval_s').value
+        if switch_interval_s and switch_interval_s > 0:
+            sys.setswitchinterval(float(switch_interval_s))
+
         self._trigger_ready = True
         self._running = False
         self._run_lock = threading.Lock()

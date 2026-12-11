@@ -33,6 +33,7 @@
 
 from threading import Event, Lock, Timer
 
+from flexbe_core import wake
 from flexbe_core.core.exceptions import ProxyAvailabilityError, ProxyTypeError
 from flexbe_core.logger import Logger
 
@@ -259,8 +260,12 @@ class ProxyServiceCaller:
             # Same class definition instance as stored
             new_request = request
 
-        ProxyServiceCaller._results[topic] = {'future': client.call_async(new_request),
+        future = client.call_async(new_request)
+        ProxyServiceCaller._results[topic] = {'future': future,
                                               'generation': client_dict['generation']}
+        # Wake the calling state when the response (or an error) arrives; the future holds it already.
+        owner = wake.executing_state()
+        future.add_done_callback(lambda _f: wake.notify(owner))
 
     @classmethod
     def done(cls, topic):

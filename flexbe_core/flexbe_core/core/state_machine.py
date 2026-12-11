@@ -30,6 +30,7 @@
 
 
 """Implement FlexBE Statemachine."""
+from flexbe_core import wake
 from flexbe_core.core.exceptions import StateError, StateMachineError
 from flexbe_core.core.state import State
 from flexbe_core.core.user_data import UserData
@@ -115,6 +116,7 @@ class StateMachine(State):
         """Spin the SM execute loop."""
         outcome = None
         while True:
+            wake.begin_tick()
             try:
                 outcome = self.execute(userdata)
             except Exception as exc:
@@ -123,6 +125,8 @@ class StateMachine(State):
                 self.on_exit(userdata)
                 Logger.logerr(f"Exception in '{self}' - {exc}")
                 return None
+            finally:
+                wake.end_tick()
 
             if outcome is not None:
                 break
@@ -225,6 +229,13 @@ class StateMachine(State):
     def initial_state_label(self):
         """Return the name of the initial state."""
         return self.initial_state.name
+
+    @property
+    def wake_requested(self):
+        """Return True if the active state below this SM has something new to handle (see flexbe_core.wake)."""
+        if self._current_state is not None:
+            return getattr(self._current_state, 'wake_requested', False)
+        return wake.wake_all_active
 
     @property
     def target_wakeup_ns(self):

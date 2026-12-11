@@ -33,6 +33,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from flexbe_core import wake
 from flexbe_core.behavior import Behavior
 from flexbe_core.core import (
     ConcurrencyContainer,
@@ -1548,9 +1549,15 @@ class TestBehaviorAndPriorityGuards(unittest.TestCase):
 
         sm._node = type('_Node', (), {'get_clock': staticmethod(lambda: _Clock())})()
 
-        sm.wait(None)
-        sm.wait(90)
-        sm.wait(150, context='ctx')
+        # Clock-based sleep is used when event-driven ticking is off (and for simulated time).
+        previous = wake.enabled
+        wake.enabled = False
+        try:
+            sm.wait(None)
+            sm.wait(90)
+            sm.wait(150, context='ctx')
+        finally:
+            wake.enabled = previous
 
         self.assertEqual(sleep_calls, [(50, 'ctx')])
 

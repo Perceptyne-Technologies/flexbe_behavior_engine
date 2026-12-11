@@ -32,6 +32,7 @@
 """This defines the superclass for all implemented behaviors."""
 from ast import literal_eval
 
+from flexbe_core import wake
 from flexbe_core.core import LockableStateMachine, OperatableStateMachine, PreemptableState, StateMachine, StateMap
 from flexbe_core.logger import Logger
 
@@ -274,6 +275,7 @@ class Behavior:
     def preempt(cls):
         """Preempt behavior."""
         PreemptableState.preempt = True
+        wake.notify_all()
 
     # For internal use only
 

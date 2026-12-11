@@ -38,9 +38,12 @@ from functools import partial
 from threading import Event, Lock
 import warnings
 
+from flexbe_core import wake
 from flexbe_core.core.exceptions import ProxyTypeError
 from flexbe_core.logger import Logger
 from flexbe_core.proxy.qos import QOS_DEFAULT
+
+_COMMAND_PREFIX = 'flexbe/command/'
 
 
 class ProxySubscriberCached:
@@ -273,6 +276,12 @@ class ProxySubscriberCached:
                                  f'{callback.__module__}  {callback.__name__} @ {inst_id} \n {exc} ')
         except Exception as exc:  # pylint: disable=W0703
             Logger.error(f"Exception in main callback for '{topic}': \n    {type(exc)} - {exc} ")
+
+        # FlexBE commands (preempt, pause, transition, ...) are handled by the next tick, for every active state.
+        # Signal after the message is stored and the callbacks above have run. Other topics do not wake the
+        # behavior: states reading sensor data keep their rate instead of ticking on every message.
+        if str(topic).lstrip('/').startswith(_COMMAND_PREFIX):
+            wake.notify_all()
 
     @classmethod
     def set_callback(cls, topic, callback, inst_id):
