@@ -58,7 +58,8 @@ from flexbe_core.core.topics import Topics
 from flexbe_core.proxy import ProxyPublisher, ProxySubscriberCached
 from flexbe_core.proxy.qos import QOS_OUTCOME
 
-from flexbe_msgs.msg import BehaviorSelection, BehaviorSync, BEStatus, CommandFeedback, StateMapMsg, UserdataInfo
+from flexbe_msgs.msg import BehaviorSelection, BehaviorSync, BEStatus, CommandFeedback, ContainerStructure, \
+    OutcomeRequest, StateMapMsg, UserdataInfo
 from flexbe_msgs.srv import GetUserdata
 
 import rclpy
@@ -67,7 +68,31 @@ from rclpy.exceptions import ParameterNotDeclaredException
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
 
-from std_msgs.msg import String, UInt32
+from std_msgs.msg import Bool, Empty, Int32, String, UInt8, UInt32
+
+# Command subscriptions and publishers that every behavior's states and top-level state machine set up
+# (types exactly as flexbe_core's states use them). The proxies are reference counted, so they were
+# destroyed at the end of every behavior and re-created at the start of the next one: ~14 DDS endpoints
+# per run, each announced to and matched by every other participant on the domain. The onboard keeps one
+# reference of its own to each, so they live as long as the onboard.
+_BEHAVIOR_SUBSCRIPTIONS = (
+    (Topics._CMD_PREEMPT_TOPIC, Empty),
+    (Topics._CMD_REPEAT_TOPIC, Empty),
+    (Topics._CMD_PAUSE_TOPIC, Bool),
+    (Topics._CMD_TRANSITION_TOPIC, OutcomeRequest),
+    (Topics._CMD_LOCK_TOPIC, Int32),
+    (Topics._CMD_UNLOCK_TOPIC, Int32),
+    (Topics._CMD_AUTONOMY_TOPIC, UInt8),
+    (Topics._CMD_ATTACH_TOPIC, UInt8),
+    (Topics._CMD_SYNC_TOPIC, Empty),
+    (Topics._REQUEST_STRUCTURE_TOPIC, Int32),
+)
+_BEHAVIOR_PUBLISHERS = (
+    (Topics._DEBUG_TOPIC, String),
+    (Topics._MIRROR_STRUCTURE_TOPIC, ContainerStructure),
+    (Topics._MIRROR_SYNC_TOPIC, BehaviorSync),
+    (Topics._OUTCOME_REQUEST_TOPIC, OutcomeRequest),
+)
 
 
 class FlexbeOnboard(Node):
@@ -102,6 +127,15 @@ class FlexbeOnboard(Node):
             Topics._CMD_FEEDBACK_TOPIC: CommandFeedback,
         })
         self._proxy_pub.create_publisher(Topics._OUTCOME_TOPIC, UInt32, qos=QOS_OUTCOME)
+        if not self.has_parameter('keep_behavior_endpoints'):
+            self.declare_parameter('keep_behavior_endpoints', True)
+        self._keep_endpoints = bool(self.get_parameter('keep_behavior_endpoints').value)
+        if self._keep_endpoints:
+            for topic, msg_type in _BEHAVIOR_PUBLISHERS:
+                self._proxy_pub.create_publisher(topic, msg_type)
+            self._behavior_sub = ProxySubscriberCached()
+            for topic, msg_type in _BEHAVIOR_SUBSCRIPTIONS:
+                self._behavior_sub.subscribe(topic, msg_type, inst_id=id(self))
 
         # only at onboard level
         self._heartbeat_pub = self.create_publisher(BehaviorSync, Topics._ONBOARD_HEARTBEAT_TOPIC, 10)
@@ -389,6 +423,11 @@ class FlexbeOnboard(Node):
             self.be = be
             self._last_userdata = None
             self._run_state_event.set()
+            if self._keep_endpoints:
+                # The command subscriptions now outlive behaviors: drop anything that arrived in between
+                # (e.g. a late stop of the previous run), which used to be lost with the subscription.
+                for topic, _ in _BEHAVIOR_SUBSCRIPTIONS:
+                    ProxySubscriberCached.remove_last_msg(topic, clear_buffer=True)
 
             result = None
             try:
