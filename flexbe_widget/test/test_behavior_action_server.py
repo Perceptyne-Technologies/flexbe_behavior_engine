@@ -32,6 +32,7 @@
 """Focused tests for widget behavior action server request and status handling."""
 
 from pathlib import Path
+import threading
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -152,6 +153,8 @@ class TestBehaviorActionServer(unittest.TestCase):
         server._active_behavior_id = None
         server.running = False
         server.outcome = ''
+        server._done = threading.Event()
+        server._done.set()
         return server
 
     def test_goal_cb_rejects_malformed_argument_arrays(self):

@@ -33,7 +33,7 @@
 
 import difflib
 import os
-import time
+import threading
 import zlib
 
 from flexbe_core import BehaviorLibrary
@@ -95,6 +95,9 @@ class BehaviorActionServer:
         self._node.get_logger().info('%d behaviors available, ready for start request.' % self._behavior_lib.count_behaviors())
         self.running = False
         self.outcome = ''
+        # Set when the behavior ends (clean_me); _execute_cb waits on it instead of polling at 100 Hz.
+        self._done = threading.Event()
+        self._done.set()
 
     def _goal_request_cb(self, _goal_request):
         """Accept or reject goals before the action server creates a goal handle."""
@@ -199,6 +202,7 @@ class BehaviorActionServer:
             self._requested_behavior_id = be_selection.behavior_id
             self._active_behavior_id = None
             self.running = True
+            self._done.clear()
             self.outcome = ''
 
             # start new behavior
@@ -228,6 +232,7 @@ class BehaviorActionServer:
         self._preempt_requested = False
         self._requested_behavior_id = None
         self._active_behavior_id = None
+        self._done.set()
 
     def _has_active_goal(self):
         """Return True if there is a goal handle that can still receive terminal updates."""
@@ -237,7 +242,8 @@ class BehaviorActionServer:
         self._node.get_logger().info('Executing behavior')
 
         while rclpy.ok() and self.running:
-            time.sleep(0.01)
+            # The timeout only bounds how long a shutdown (rclpy.ok() turning False) goes unnoticed.
+            self._done.wait(0.5)
         print('End execution')
         self.clean_me()
         result = BehaviorExecution.Result()
