@@ -98,7 +98,10 @@ class PreemptableState(LockableState):
             self._global_preempt_handled = self._uses_global_preempt_subscription()
             if not self._global_preempt_handled:
                 self._sub.subscribe(Topics._CMD_PREEMPT_TOPIC, Empty, inst_id=id(self))
-            PreemptableState.preempt = False
+            # Do not reset PreemptableState.preempt here. Control is enabled on an attach (Orcha sends one
+            # right after start when operator control is on) and on the mirror's structure request, both
+            # possibly after a preempt arrived; resetting dropped that stop and the behavior ran on.
+            # A new behavior still starts unpreempted: __init__ resets the flag when its states are built.
 
     def _disable_ros_control(self):
         if self._is_controlled:
