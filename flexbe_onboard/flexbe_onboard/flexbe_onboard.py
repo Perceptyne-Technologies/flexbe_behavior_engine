@@ -429,6 +429,11 @@ class FlexbeOnboard(Node):
                 for topic, _ in _BEHAVIOR_SUBSCRIPTIONS:
                     ProxySubscriberCached.remove_last_msg(topic, clear_buffer=True)
 
+            # be.execute() destroys the state machine and sets be._state_machine to None, so the
+            # final userdata snapshot must use this reference (it always failed before).
+            state_machine = getattr(be, '_state_machine', None)
+            snapshot_taken = False
+
             result = None
             try:
                 Logger.loginfo('Onboard Behavior Engine starting [%s : %s]' % (be.name, beh_sel_msg.behavior_id))
@@ -454,6 +459,9 @@ class FlexbeOnboard(Node):
                 # Do the behavior
                 Logger.localinfo(f'Behavior Engine - behavior {be.name}: {be.beh_id} begin execution ...')
                 result = be.execute()
+                # Before FINISHED goes out: a client that asks for the final values on FINISHED must get them.
+                self._snapshot_final_userdata(state_machine)
+                snapshot_taken = True
 
                 Logger.localinfo(f'Behavior Engine - {be.name}: {be.beh_id} done execute with result={result}')
                 try:
@@ -470,12 +478,8 @@ class FlexbeOnboard(Node):
                 # Keep broad catch to prevent behavior thread crashes; narrow after execution-path audit.
                 result = self._report_execution_failure(exc, result)
             finally:
-                try:
-                    self._last_userdata = (be._state_machine._name,
-                                           self._collect_userdata(be._state_machine))
-                except Exception as exc:  # never let a bad __str__ break teardown
-                    Logger.localwarn(f'Could not snapshot final userdata: {exc}')
-                    self._last_userdata = None
+                if not snapshot_taken:  # the behavior ended in an exception
+                    self._snapshot_final_userdata(state_machine)
                 # Release self.be immediately so the heartbeat reverts to idle while cleanup runs.
                 # The local `be` variable retains the reference for cleanup below.
                 self.be = None
@@ -503,6 +507,15 @@ class FlexbeOnboard(Node):
             self._running = False
             self._switching = False
             self._run_state_event.set()
+
+    def _snapshot_final_userdata(self, state_machine):
+        """Keep the finished behavior's userdata, served by get_user_data until the next behavior starts."""
+        try:
+            self._last_userdata = None if state_machine is None else (
+                state_machine._name, self._collect_userdata(state_machine))
+        except Exception as exc:  # never let a bad __str__ break teardown
+            Logger.localwarn(f'Could not snapshot final userdata: {exc}')
+            self._last_userdata = None
 
     def _userdata_callback(self, request, response):
         be = self.be

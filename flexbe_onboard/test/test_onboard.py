@@ -273,6 +273,7 @@ class TestOnboard(unittest.TestCase):
         result = self.assertStatus(BEStatus.FINISHED, 3, 'Finished modified')
         self.assertEqual(result.args[0], 'finished')
         self._assert_eventual_behavior_log_contains('value_2', timeout_sec=2.0)
+        self._assert_final_userdata_served('data')
 
         self.clear_extra_heartbeat_ready_messages()
 
@@ -339,6 +340,23 @@ class TestOnboard(unittest.TestCase):
         if saw_destroyable_race:
             raise AssertionError(f'{expected_text!r} not found before teardown race; logs={logs}')
         raise AssertionError(f'{expected_text!r} not found in {logs}')
+
+    def _assert_final_userdata_served(self, key):
+        """After a real run ends, get_user_data must serve the behavior's final userdata."""
+        class _Request:
+            userdata_key = ''
+
+        class _Response:
+            def __init__(self):
+                self.userdata = []
+
+        # The engine takes the snapshot before it publishes FINISHED, which the caller has already received.
+        self.assertIsNotNone(self.onboard._last_userdata,
+                             'final userdata snapshot was not taken when the behavior ended')
+        response = self.onboard._userdata_callback(_Request(), _Response())
+        self.assertTrue(response.success, response.message)
+        self.assertIn(key, [ud.key for ud in response.userdata])
+        return response
 
     def _assert_eventual_error_status(self, timeout_sec=5.0, message=''):
         """Consume queued statuses until BEStatus.ERROR is seen or timeout occurs."""
