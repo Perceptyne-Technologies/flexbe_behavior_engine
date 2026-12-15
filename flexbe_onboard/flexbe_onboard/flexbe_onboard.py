@@ -85,6 +85,10 @@ class FlexbeOnboard(Node):
         self._last_userdata = None  # (behavior name, [UserdataInfo]) of the last finished behavior
         self.executor = None
         self._tracked_imports = []
+        # Source stamp (mtime, size) of each module imported while loading a behavior, taken at import time.
+        self._import_stamps = {}
+        # Modules kept loaded between runs (keep_unchanged_imports): name -> source stamp at import time.
+        self._kept_imports = {}
         # prepare temp folder
         self._tmp_folder = tempfile.mkdtemp()
         sys.path.append(self._tmp_folder)
@@ -125,6 +129,16 @@ class FlexbeOnboard(Node):
         except ParameterNotDeclaredException:
             self.declare_parameter('enable_clear_imports', True)
             self._enable_clear_imports = self.get_parameter('enable_clear_imports').get_parameter_value()
+
+        # Clearing imports after every run makes the next run re-import every state and message module,
+        # re-create every proxy client (the message types are new objects, so FlexBE sees a "different
+        # instance") and lose any per-process cache the states keep, which costs tens of ms per start and
+        # leaks the replaced clients. With keep_unchanged_imports (default), modules stay loaded between
+        # runs; before the next behavior is loaded, if the source file of any of them has changed, all of
+        # them are dropped and re-imported as before. The temporary behavior module itself is always dropped.
+        if not self.has_parameter('keep_unchanged_imports'):
+            self.declare_parameter('keep_unchanged_imports', True)
+        self._keep_unchanged_imports = bool(self.get_parameter('keep_unchanged_imports').value)
 
         # The behavior thread and the ROS callback thread share Python's GIL. With the default 5 ms switch
         # interval, busy callbacks (or state code) delay the behavior thread's reaction to a result by up to
@@ -591,6 +605,7 @@ class FlexbeOnboard(Node):
                                                 'Failed to create temporary file for behavior class')
 
         # import temp class file and initialize behavior
+        self._release_changed_imports()
         try:
             with self._track_imports():
                 package = __import__('tmp_%d' % beh_sel_msg.behavior_id,
@@ -712,9 +727,40 @@ class FlexbeOnboard(Node):
 
     def _clear_imports(self):
         for module in self._tracked_imports:
-            if module in sys.modules:
+            stamp = self._import_stamps.pop(module, None)
+            if module not in sys.modules:
+                continue
+            if self._keep_unchanged_imports and not module.startswith('tmp_') and stamp is not None:
+                self._kept_imports[module] = stamp
+            else:
                 del sys.modules[module]
         self._tracked_imports = []
+
+    @staticmethod
+    def _source_stamp(module):
+        """(mtime_ns, size) of a module's file; () when it has no file (namespace package or built-in)."""
+        path = getattr(module, '__file__', None)
+        if not path:
+            return ()
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None  # file gone: never keep
+        return (st.st_mtime_ns, st.st_size)
+
+    def _release_changed_imports(self):
+        """Drop the kept modules if the source of any of them changed since it was imported."""
+        if not self._kept_imports:
+            return
+        changed = [name for name, stamp in self._kept_imports.items()
+                   if name in sys.modules and self._source_stamp(sys.modules[name]) != stamp]
+        if not changed:
+            return
+        Logger.localinfo(f'Source changed for {len(changed)} loaded module(s) (e.g. {changed[0]}): '
+                         f're-importing all {len(self._kept_imports)} kept behavior imports.')
+        for name in self._kept_imports:
+            sys.modules.pop(name, None)
+        self._kept_imports = {}
 
     def _cleanup_tempdir(self):
         try:
@@ -836,4 +882,9 @@ class FlexbeOnboard(Node):
         try:
             yield
         finally:
-            self._tracked_imports.extend(set(sys.modules.keys()) - previous_modules)
+            new_modules = set(sys.modules.keys()) - previous_modules
+            self._tracked_imports.extend(new_modules)
+            for name in new_modules:
+                module = sys.modules.get(name)
+                if module is not None:
+                    self._import_stamps[name] = self._source_stamp(module)
