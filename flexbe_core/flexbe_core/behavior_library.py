@@ -172,15 +172,28 @@ class BehaviorLibrary:
                             in self._behavior_lib.items()
                             if be['name'] == be_name)  # Returns first matching name regardless of package
         try:
-            return __find_behavior()
+            found = __find_behavior()
+            if not self._source_missing(found[1]):
+                return found
+            # A recompile can rename a known behavior's file: the cached entry then points nowhere.
+            Logger.logwarn("Behavior '%s' changed on disk since the library was read, updating..." % be_name)
         except StopIteration:
             Logger.logwarn("Did not find behavior '%s' in current library, updating..." % be_name)
-            self.parse_packages()
-            try:
-                return __find_behavior()
-            except StopIteration:
-                Logger.logerr("Still cannot find behavior '%s' in library after update, giving up!" % be_name)
-                return None, None
+        self.parse_packages()
+        try:
+            return __find_behavior()
+        except StopIteration:
+            Logger.logerr("Still cannot find behavior '%s' in library after update, giving up!" % be_name)
+            return None, None
+
+    @staticmethod
+    def _source_missing(be_entry):
+        """Return True if the entry's source file no longer exists."""
+        try:
+            module_path = importlib.import_module(be_entry['package']).__path__[-1]
+        except Exception:  # pylint: disable=W0703
+            return False  # cannot tell; loading the behavior reports it as before
+        return not os.path.exists(os.path.join(module_path, be_entry['file'] + '.py'))
 
     def count_behaviors(self):
         """

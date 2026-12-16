@@ -293,6 +293,35 @@ class TestBehaviorLibrary(unittest.TestCase):
         log_warn.assert_called_once()
         log_err.assert_called_once()
 
+    def test_find_behavior_refreshes_when_cached_file_was_renamed(self):
+        """A known name whose cached source file is gone (renamed by a recompile) is looked up again."""
+        lib = object.__new__(BehaviorLibrary)
+        stale = {'name': 'demo', 'package': 'pkg.behaviors', 'file': 'demo_old_sm', 'class': 'DemoSM'}
+        fresh = {'name': 'demo', 'package': 'pkg.behaviors', 'file': 'demo_new_sm', 'class': 'DemoSM'}
+        lib._behavior_lib = {1: stale}
+        parsed = []
+
+        def _parse_packages():
+            parsed.append(True)
+            lib._behavior_lib = {2: fresh}
+
+        lib.parse_packages = _parse_packages
+
+        class _Module:
+            pass
+
+        with tempfile.TemporaryDirectory() as root:
+            open(os.path.join(root, 'demo_new_sm.py'), 'w').close()
+            _Module.__path__ = [root]
+            # patch Logger before import_module: patch() itself resolves names with it
+            with patch('flexbe_core.behavior_library.Logger.logwarn'), \
+                    patch('flexbe_core.behavior_library.importlib.import_module', return_value=_Module()):
+                self.assertEqual(lib.find_behavior('pkg.behaviors/demo'), (2, fresh))
+                self.assertEqual(len(parsed), 1)
+                # the file exists now: no further rescans
+                self.assertEqual(lib.find_behavior('pkg.behaviors/demo'), (2, fresh))
+                self.assertEqual(len(parsed), 1)
+
     def test_find_behavior_without_package_returns_first_matching_name(self):
         """Legacy unqualified lookups should return the first matching behavior name."""
         lib = object.__new__(BehaviorLibrary)
