@@ -94,6 +94,32 @@ For running tests use:
 
   `colcon test --ctest-args --packages-select <flexbe_package>`
 
+## Run ids (`execution_id`)
+
+Every behavior run has an id, carried on everything the run produces, so a run's statuses and
+log lines can be told apart from those of the run before it. (Perceptyne fork; the behavior
+checksum `behavior_id` is the same for every run of an unchanged behavior, so it cannot do this.)
+
+| Message | Field |
+|---|---|
+| `BehaviorExecution` goal (`flexbe/execute_behavior`) | `execution_id`: optional, set by the caller (Orcha sends its `run_<12 hex>` id) |
+| `BehaviorSelection` (`flexbe/start_behavior`) | `execution_id`: the action server passes the goal's id on, or generates `flexbe_<12 hex>` |
+| `BEStatus` (`flexbe/status`) | `execution_id` of the run the status is about; empty on READY |
+| `BehaviorLog` (`flexbe/log`) | `execution_id` of the run that was active when it was logged; empty outside a run |
+
+- **Onboard:** a start request without an id (FlexBE app, `behavior_launcher`, a message on
+  `flexbe/start_behavior`) gets `flexbe_<12 hex>`. While the run is active, every FlexBE log
+  line in `/rosout` and `~/.ros/log` starts with `[<execution_id>] ` (`Logger.set_execution_id`),
+  so `grep run_0123456789ab ~/.ros/log/latest/*` finds one run's lines.
+- **Action server:** matches `flexbe/status` to its goal by `execution_id` instead of the code
+  checksum, so a late status of an earlier run of the same behavior is not taken for the new run.
+- **Behavior switch** (FlexBE app only): the old run keeps the logger's id until it ends; the new
+  run's lines are tagged from then on, its statuses from the start.
+- **Compatibility:** this changes `flexbe_msgs`. Rebuild every package that uses it on every
+  machine that talks to the onboard (FlexBE packages, pr_states, the FlexBE WebUI, Orcha's
+  backend, `pr_vision_state_check`); on ROS 2 Jazzy a process built with the old messages
+  stops receiving these topics instead of failing loudly.
+
 ## Next Steps
 
 - Do some of the [tutorials](http://flexbe.github.io).

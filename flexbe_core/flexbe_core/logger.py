@@ -64,6 +64,7 @@ class Logger:
     _local_hint_enabled = True
     _local_error_enabled = True
     _local_debug_enabled = False
+    _execution_id = ''  # run whose messages are being logged, see set_execution_id
 
     @staticmethod
     def _refresh_parameters(node: Node):
@@ -138,6 +139,17 @@ class Logger:
         Logger._local_hint_enabled = True
         Logger._local_error_enabled = True
         Logger._local_debug_enabled = False
+        Logger._execution_id = ''
+
+    @staticmethod
+    def set_execution_id(execution_id: str):
+        """
+        Tag what is logged from now on with this run's id ('' once the run is over).
+
+        The id goes into BehaviorLog.execution_id and prefixes every local (ROS) log line as
+        '[<id>] ', so a run's lines can be found in /rosout and ~/.ros/log by its id.
+        """
+        Logger._execution_id = execution_id or ''
 
     @staticmethod
     def log(text: str, severity: int):
@@ -146,6 +158,7 @@ class Logger:
         msg = BehaviorLog()
         msg.text = str(text)
         msg.status_code = severity
+        msg.execution_id = Logger._execution_id
         Logger._pub.publish(msg)
         # also log locally
         if Logger._local_enabled(severity):
@@ -191,6 +204,8 @@ class Logger:
     @staticmethod
     def local(text: str, severity: int):
         """Local logging to terminal."""
+        if Logger._execution_id:
+            text = f'[{Logger._execution_id}] {text}'
         if severity == Logger.REPORT_INFO:
             rcutils_severity = LoggingSeverity.INFO
             rendered = text

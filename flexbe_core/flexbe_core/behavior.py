@@ -47,6 +47,7 @@ class Behavior:
         self._state_machine = None
         self.name = 'unnamed behavior'
         self.beh_id = 0  # Behavior id checksum assigned by processing the file contents
+        self.execution_id = ''  # id of the run executing this behavior (BehaviorSelection.execution_id)
         self._state_map = None
 
         self.contains = {}

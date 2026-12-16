@@ -7,3 +7,5 @@ uint8 ERROR 	= 3
 uint8 DEBUG 	= 10
 
 uint8 status_code
+
+string execution_id  # run that was active when this was logged; empty outside a run

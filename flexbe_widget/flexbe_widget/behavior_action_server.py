@@ -34,6 +34,7 @@
 import difflib
 import os
 import threading
+import uuid
 import zlib
 
 from flexbe_core import BehaviorLibrary
@@ -65,10 +66,10 @@ class BehaviorActionServer:
         self._behavior_started = False
         self._preempt_requested = False
         self._current_goal = None
-        self._requested_behavior_id = None
+        self._requested_execution_id = None
 
         self._current_state = None
-        self._active_behavior_id = None
+        self._active_execution_id = None
 
         self.topic_group = MutuallyExclusiveCallbackGroup()
         self.action_group = MutuallyExclusiveCallbackGroup()
@@ -172,6 +173,10 @@ class BehaviorActionServer:
                 be_selection.arg_values = goal.arg_values
             be_selection.input_keys = goal.input_keys
             be_selection.input_values = goal.input_values
+            # The run's id: the onboard stamps it on every status and log message of this run, and
+            # statuses are matched to this goal by it (the code checksum is the same for every run
+            # of an unchanged behavior, so a late status of the previous run could pass for ours).
+            be_selection.execution_id = goal.execution_id or f'flexbe_{uuid.uuid4().hex[:12]}'
 
             # check for local modifications of the behavior to send them to the onboard behavior
             be_filepath_new = self._behavior_lib.get_sourcecode_filepath(be_key)
@@ -199,8 +204,8 @@ class BehaviorActionServer:
             self._current_state = None
             self._behavior_started = False
             self._preempt_requested = False
-            self._requested_behavior_id = be_selection.behavior_id
-            self._active_behavior_id = None
+            self._requested_execution_id = be_selection.execution_id
+            self._active_execution_id = None
             self.running = True
             self._done.clear()
             self.outcome = ''
@@ -230,8 +235,8 @@ class BehaviorActionServer:
         self._current_state = None
         self._behavior_started = False
         self._preempt_requested = False
-        self._requested_behavior_id = None
-        self._active_behavior_id = None
+        self._requested_execution_id = None
+        self._active_execution_id = None
         self._done.set()
 
     def _has_active_goal(self):
@@ -252,10 +257,10 @@ class BehaviorActionServer:
         return result
 
     def _status_cb(self, msg):
-        if not self._behavior_started and msg.code == BEStatus.STARTED and msg.behavior_id == self._requested_behavior_id:
+        if not self._behavior_started and msg.code == BEStatus.STARTED and msg.execution_id == self._requested_execution_id:
             self._behavior_started = True
-            self._active_behavior_id = msg.behavior_id
-            self._requested_behavior_id = None
+            self._active_execution_id = msg.execution_id
+            self._requested_execution_id = None
             self._node.get_logger().info('Behavior execution has started!')
             # Preempt if the goal was asked to preempt before the behavior started
             if self._preempt_requested:
@@ -266,7 +271,7 @@ class BehaviorActionServer:
                 BEStatus.ERROR: 'error',
                 BEStatus.FAILED: 'failed',
             }
-            if msg.code in prestart_outcomes and msg.behavior_id == self._requested_behavior_id:
+            if msg.code in prestart_outcomes and msg.execution_id == self._requested_execution_id:
                 self._node.get_logger().error('Requested behavior failed before startup completed '
                                               f'(status={msg.code})!')
                 if self._current_goal is not None and self._current_goal.is_active:
@@ -274,16 +279,16 @@ class BehaviorActionServer:
                 self.outcome = prestart_outcomes[msg.code]
                 self.clean_me()
             elif msg.code in prestart_outcomes:
-                self._node.get_logger().warning(f'Ignored status={msg.code} before startup because behavior id '
-                                                f'differed ({msg.behavior_id} vs {self._requested_behavior_id})!')
+                self._node.get_logger().warning(f'Ignored status={msg.code} before startup because execution id '
+                                                f'differed ({msg.execution_id} vs {self._requested_execution_id})!')
             elif msg.code == BEStatus.WARNING:
                 self._node.get_logger().warning('Ignored non-terminal WARNING before startup completed '
-                                                f'for behavior id={msg.behavior_id}.')
+                                                f'for execution id={msg.execution_id}.')
             return
 
-        if msg.behavior_id != self._active_behavior_id:
-            self._node.get_logger().warning('Ignored status because behavior id differed '
-                                            f'({msg.behavior_id} vs {self._active_behavior_id})!')
+        if msg.execution_id != self._active_execution_id:
+            self._node.get_logger().warning('Ignored status because execution id differed '
+                                            f'({msg.execution_id} vs {self._active_execution_id})!')
             return
         elif msg.code == BEStatus.ERROR:
             self._node.get_logger().error('Failed to run behavior! Check onboard terminal for further infos.')
@@ -314,8 +319,8 @@ class BehaviorActionServer:
             self.outcome = 'failed'
             self.clean_me()
         elif msg.code == BEStatus.WARNING:
-            self._node.get_logger().warning("Ignoring non-terminal WARNING for active behavior id=%s in state '%s'."
-                                            % (msg.behavior_id, str(self._current_state)))
+            self._node.get_logger().warning("Ignoring non-terminal WARNING for active execution id=%s in state '%s'."
+                                            % (msg.execution_id, str(self._current_state)))
 
     def _state_cb(self, msg):
         self._current_state = msg.data

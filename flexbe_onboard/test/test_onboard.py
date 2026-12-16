@@ -568,6 +568,7 @@ class TestOnboardCleanup(unittest.TestCase):
         class _ExistingBehavior:
             name = 'running'
             beh_id = 111
+            execution_id = 'run_0123456789ab'
 
         class _PreparedBehavior:
             name = 'new'
@@ -1034,7 +1035,7 @@ class TestOnboardCleanup(unittest.TestCase):
         """Execution failure reporting should publish the mapped status and preserve explicit results."""
         onboard = object.__new__(FlexbeOnboard)
         published = []
-        onboard.be = type('_Behavior', (), {'beh_id': 77, 'name': 'demo'})()
+        onboard.be = type('_Behavior', (), {'beh_id': 77, 'name': 'demo', 'execution_id': 'run_0123456789ab'})()
         onboard._status_pub = type('_StatusPub', (), {'publish': staticmethod(lambda msg: published.append(msg))})()
         onboard.get_clock = lambda: type(
             '_Clock',
@@ -1052,6 +1053,7 @@ class TestOnboardCleanup(unittest.TestCase):
         self.assertEqual('kept', explicit)
         self.assertEqual(2, len(published))
         self.assertTrue(all(msg.behavior_id == 77 for msg in published))
+        self.assertTrue(all(msg.execution_id == 'run_0123456789ab' for msg in published))
         self.assertTrue(all(msg.code == BEStatus.WARNING for msg in published))
 
     def test_behavior_execution_aborts_when_rclpy_is_not_ok(self):
@@ -1131,6 +1133,7 @@ class TestOnboardCleanup(unittest.TestCase):
         class _CurrentBehavior:
             name = 'running'
             beh_id = 111
+            execution_id = 'run_0123456789ab'
 
             @staticmethod
             def get_current_states():
@@ -1418,6 +1421,7 @@ class TestOnboardCleanup(unittest.TestCase):
         class _OldBehavior:
             name = 'running'
             beh_id = 111
+            execution_id = 'run_0123456789ab'
 
             @staticmethod
             def get_current_states():
@@ -1539,6 +1543,7 @@ class TestOnboardCleanup(unittest.TestCase):
         class _OldBehavior:
             name = 'running'
             beh_id = 111
+            execution_id = 'run_0123456789ab'
 
             @staticmethod
             def get_current_states():

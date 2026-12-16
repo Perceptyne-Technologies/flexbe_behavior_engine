@@ -41,6 +41,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import zlib
 
 try:
@@ -303,6 +304,12 @@ class FlexbeOnboard(Node):
             self._switching = False
             return
 
+        # Every run has an id, carried on all its BEStatus and BehaviorLog messages and log lines.
+        if not beh_sel_msg.execution_id:  # started without one (FlexBE app, launcher, direct topic)
+            beh_sel_msg.execution_id = f'flexbe_{uuid.uuid4().hex[:12]}'
+        if not self._running:  # while switching, the running behavior still owns the logger
+            Logger.set_execution_id(beh_sel_msg.execution_id)
+
         if self._running:
             Logger.loginfo('--> Initiating behavior switch...')
             self._proxy_pub.publish(Topics._CMD_FEEDBACK_TOPIC, CommandFeedback(command='switch', args=['received']))
@@ -319,7 +326,10 @@ class FlexbeOnboard(Node):
                 Logger.localinfo('\033[92m--- Behavior Engine ready to try again! ---\033[0m')
                 self._ready_counter = 8  # Trigger heartbeat to republish READY within 2 seconds
             self._starting = False  # Now allow a new start requests
+            if not self._running:
+                Logger.set_execution_id('')
             return
+        be.execution_id = beh_sel_msg.execution_id
 
         # perform the behavior switch if required
         # Logger.localinfo("Behavior Engine - get switch lock to start behavior id "
@@ -350,6 +360,7 @@ class FlexbeOnboard(Node):
 
                 self._status_pub.publish(BEStatus(stamp=self.get_clock().now().to_msg(),
                                                   behavior_id=self.be.beh_id,
+                                                  execution_id=self.be.execution_id,
                                                   code=BEStatus.SWITCHING))
                 # Wait for the current behavior to expose active states or stop running.
                 active_states = None
@@ -381,6 +392,7 @@ class FlexbeOnboard(Node):
                             self._cleanup_behavior(beh_sel_msg.behavior_id)
                             self._status_pub.publish(BEStatus(stamp=self.get_clock().now().to_msg(),
                                                               behavior_id=self.be.beh_id,
+                                                              execution_id=self.be.execution_id,
                                                               code=BEStatus.RUNNING))
                             self._switching = False
                             self._starting = False  # Now allow a new start requests
@@ -400,6 +412,7 @@ class FlexbeOnboard(Node):
                         # Let us know that old behavior is still running
                         self._status_pub.publish(BEStatus(stamp=self.get_clock().now().to_msg(),
                                                           behavior_id=self.be.beh_id,
+                                                          execution_id=self.be.execution_id,
                                                           code=BEStatus.RUNNING))
                         self._switching = False
                         self._starting = False  # Now allow a new start requests
@@ -421,6 +434,7 @@ class FlexbeOnboard(Node):
             self._running = True
             self._starting = False  # Now allow a new start requests
             self.be = be
+            Logger.set_execution_id(be.execution_id)
             self._last_userdata = None
             self._run_state_event.set()
             if self._keep_endpoints:
@@ -453,6 +467,7 @@ class FlexbeOnboard(Node):
                 Logger.localinfo(f'Behavior Engine - behavior {be.name}: {be.beh_id} BEStatus STARTED.')
                 self._status_pub.publish(BEStatus(stamp=self.get_clock().now().to_msg(),
                                                   behavior_id=be.beh_id,
+                                                  execution_id=be.execution_id,
                                                   code=BEStatus.STARTED,
                                                   args=args))
 
@@ -467,6 +482,7 @@ class FlexbeOnboard(Node):
                 try:
                     self._status_pub.publish(BEStatus(stamp=self.get_clock().now().to_msg(),
                                                       behavior_id=be.beh_id,
+                                                      execution_id=be.execution_id,
                                                       code=BEStatus.FINISHED,
                                                       args=[str(result)]))
                 except (InvalidHandle, RuntimeError):
@@ -495,7 +511,7 @@ class FlexbeOnboard(Node):
                 Logger.localerr(f"Failed to clean up behavior '{be.name}': "
                                 f'{be.beh_id}:\n  {str(exc)}')
 
-            self._publish_stopped_status(be.beh_id)
+            self._publish_stopped_status(be.beh_id, be.execution_id)
 
             if not self._switching:
                 Logger.localinfo(f"Behavior execution finished for '{be.name}': {be.beh_id}"
@@ -504,6 +520,7 @@ class FlexbeOnboard(Node):
                 Logger.localinfo('\033[92m--- Behavior Engine finished - ready for more! ---\033[0m')
 
             Logger.localinfo(f'Behavior execution finished for id={be.beh_id}, exit thread!')
+            Logger.set_execution_id('')
             self._running = False
             self._switching = False
             self._run_state_event.set()
@@ -578,6 +595,7 @@ class FlexbeOnboard(Node):
             status_code = map_exception_to_bestatus(exc, default=BEStatus.FAILED)
             self._status_pub.publish(BEStatus(stamp=self.get_clock().now().to_msg(),
                                               behavior_id=self.be.beh_id,
+                                              execution_id=self.be.execution_id,
                                               code=status_code))
             Logger.logerr(f'Behavior execution for {self.be.name}: {self.be.beh_id} failed (status={status_code})!\n%s'
                           % str(exc))
@@ -593,6 +611,7 @@ class FlexbeOnboard(Node):
         Logger.logerr(f'{message}:\n{exc}')
         self._status_pub.publish(BEStatus(stamp=self.get_clock().now().to_msg(),
                                           behavior_id=beh_sel_msg.behavior_id,
+                                          execution_id=beh_sel_msg.execution_id,
                                           code=status_code))
         if clear_imports and self._enable_clear_imports:
             self._clear_imports()
@@ -899,11 +918,12 @@ class FlexbeOnboard(Node):
             return ()
         return tuple(state for state in active_states if state is not None and not isinstance(state, StateMachine))
 
-    def _publish_stopped_status(self, behavior_id):
+    def _publish_stopped_status(self, behavior_id, execution_id=''):
         """Publish STOPPED after the last outcome for a run and before READY or restart."""
         try:
             self._status_pub.publish(BEStatus(stamp=self.get_clock().now().to_msg(),
                                               behavior_id=behavior_id,
+                                              execution_id=execution_id,
                                               code=BEStatus.STOPPED))
         except (InvalidHandle, RuntimeError):
             # Teardown can destroy publishers while a behavior thread is unwinding.

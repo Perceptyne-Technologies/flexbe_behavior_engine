@@ -103,7 +103,8 @@ class _FakeBehaviorLibrary:
 
 class _FakeGoal:
 
-    def __init__(self, behavior_name='demo', arg_keys=None, arg_values=None, input_keys=None, input_values=None):
+    def __init__(self, behavior_name='demo', arg_keys=None, arg_values=None, input_keys=None, input_values=None,
+                 execution_id=''):
         self.is_active = True
         self.canceled_count = 0
         self.aborted_count = 0
@@ -115,6 +116,7 @@ class _FakeGoal:
             arg_values=list(arg_values or []),
             input_keys=list(input_keys or []),
             input_values=list(input_values or []),
+            execution_id=execution_id,
         )
 
     def canceled(self):
@@ -148,9 +150,9 @@ class TestBehaviorActionServer(unittest.TestCase):
         server._behavior_started = False
         server._preempt_requested = False
         server._current_goal = None
-        server._requested_behavior_id = None
+        server._requested_execution_id = None
         server._current_state = None
-        server._active_behavior_id = None
+        server._active_execution_id = None
         server.running = False
         server.outcome = ''
         server._done = threading.Event()
@@ -204,11 +206,35 @@ class TestBehaviorActionServer(unittest.TestCase):
             self.assertEqual(1, len(server._pub.messages))
             selection = server._pub.messages[0]
             self.assertEqual(17, selection.behavior_key)
-            self.assertEqual(selection.behavior_id, server._requested_behavior_id)
+            self.assertEqual(selection.execution_id, server._requested_execution_id)
+            self.assertRegex(selection.execution_id, r'^flexbe_[0-9a-f]{12}$')  # generated: the goal had none
             self.assertEqual(['speed'], list(selection.arg_keys))
             self.assertEqual(['fast'], list(selection.arg_values))
             self.assertEqual(['target'], list(selection.input_keys))
             self.assertEqual(['dock'], list(selection.input_values))
+
+    def test_goal_cb_passes_the_callers_execution_id(self):
+        """A goal's execution_id becomes the run's id; statuses are matched by it, not the checksum."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / 'demo.py'
+            source_path.write_text('class Demo: pass\n', encoding='utf-8')
+            server = self._make_server(_FakeBehaviorLibrary(
+                behavior_entry={'name': 'demo', 'package': 'demo_pkg'},
+                source_path=str(source_path),
+                tmp_path=str(source_path.with_name('demo_tmp.py')),
+            ))
+            goal = _FakeGoal(execution_id='run_0123456789ab')
+            server._goal_cb(goal)
+            selection = server._pub.messages[0]
+            self.assertEqual('run_0123456789ab', selection.execution_id)
+
+            # same code checksum, other run: not ours
+            server._status_cb(SimpleNamespace(code=BEStatus.STARTED, behavior_id=selection.behavior_id,
+                                              execution_id='run_ffffffffffff', args=[]))
+            self.assertFalse(server._behavior_started)
+            server._status_cb(SimpleNamespace(code=BEStatus.STARTED, behavior_id=selection.behavior_id,
+                                              execution_id='run_0123456789ab', args=[]))
+            self.assertTrue(server._behavior_started)
 
     def test_goal_cb_rejects_malformed_input_arrays(self):
         """Reject malformed input arrays before publishing a behavior selection."""
@@ -355,14 +381,14 @@ class TestBehaviorActionServer(unittest.TestCase):
         goal = _FakeGoal()
         server._current_goal = goal
         server._preempt_requested = True
-        server._requested_behavior_id = 51
+        server._requested_execution_id = 51
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.STARTED, behavior_id=51, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.STARTED, execution_id=51, args=[]))
 
         self.assertTrue(server._behavior_started)
-        self.assertEqual(51, server._active_behavior_id)
-        self.assertIsNone(server._requested_behavior_id)
+        self.assertEqual(51, server._active_execution_id)
+        self.assertIsNone(server._requested_execution_id)
         self.assertEqual(1, len(server._preempt_pub.messages))
 
     def test_status_cb_finishes_active_goal(self):
@@ -371,10 +397,10 @@ class TestBehaviorActionServer(unittest.TestCase):
         goal = _FakeGoal()
         server._current_goal = goal
         server._behavior_started = True
-        server._active_behavior_id = 51
+        server._active_execution_id = 51
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.FINISHED, behavior_id=51, args=['done']))
+        server._status_cb(SimpleNamespace(code=BEStatus.FINISHED, execution_id=51, args=['done']))
 
         self.assertEqual(1, goal.succeeded_count)
         self.assertEqual('success', server.outcome)
@@ -386,10 +412,10 @@ class TestBehaviorActionServer(unittest.TestCase):
         goal = _FakeGoal()
         server._current_goal = goal
         server._behavior_started = True
-        server._active_behavior_id = 51
+        server._active_execution_id = 51
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.FINISHED, behavior_id=51, args=['preempted']))
+        server._status_cb(SimpleNamespace(code=BEStatus.FINISHED, execution_id=51, args=['preempted']))
 
         self.assertEqual(1, goal.canceled_count)
         self.assertEqual(0, goal.succeeded_count)
@@ -402,11 +428,11 @@ class TestBehaviorActionServer(unittest.TestCase):
         goal = _FakeGoal()
         server._current_goal = goal
         server._behavior_started = True
-        server._active_behavior_id = 51
+        server._active_execution_id = 51
         server._current_state = 9
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.FAILED, behavior_id=51, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.FAILED, execution_id=51, args=[]))
 
         self.assertEqual(1, goal.aborted_count)
         self.assertEqual('failed', server.outcome)
@@ -444,10 +470,10 @@ class TestBehaviorActionServer(unittest.TestCase):
         goal = _FakeGoal()
         server._current_goal = goal
         server._behavior_started = True
-        server._active_behavior_id = 51
+        server._active_execution_id = 51
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.FINISHED, behavior_id=99, args=['done']))
+        server._status_cb(SimpleNamespace(code=BEStatus.FINISHED, execution_id=99, args=['done']))
 
         self.assertEqual(0, goal.succeeded_count)
         self.assertTrue(server.running)
@@ -459,7 +485,7 @@ class TestBehaviorActionServer(unittest.TestCase):
         server._current_goal = None
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.ERROR, behavior_id=0, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.ERROR, execution_id=0, args=[]))
 
         self.assertEqual('', server.outcome)
         self.assertTrue(server.running)
@@ -470,10 +496,10 @@ class TestBehaviorActionServer(unittest.TestCase):
         server = self._make_server(_FakeBehaviorLibrary())
         server._current_goal = None
         server._behavior_started = True
-        server._active_behavior_id = 51
+        server._active_execution_id = 51
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.FINISHED, behavior_id=51, args=['done']))
+        server._status_cb(SimpleNamespace(code=BEStatus.FINISHED, execution_id=51, args=['done']))
 
         self.assertEqual('success', server.outcome)
         self.assertFalse(server.running)
@@ -483,11 +509,11 @@ class TestBehaviorActionServer(unittest.TestCase):
         server = self._make_server(_FakeBehaviorLibrary())
         server._current_goal = None
         server._behavior_started = True
-        server._active_behavior_id = 51
+        server._active_execution_id = 51
         server._current_state = 9
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.FAILED, behavior_id=51, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.FAILED, execution_id=51, args=[]))
 
         self.assertEqual('failed', server.outcome)
         self.assertFalse(server.running)
@@ -497,11 +523,11 @@ class TestBehaviorActionServer(unittest.TestCase):
         server = self._make_server(_FakeBehaviorLibrary())
         server._current_goal = None
         server._behavior_started = True
-        server._active_behavior_id = 51
+        server._active_execution_id = 51
         server._current_state = 9
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.WARNING, behavior_id=51, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.WARNING, execution_id=51, args=[]))
 
         self.assertEqual('', server.outcome)
         self.assertTrue(server.running)
@@ -511,62 +537,62 @@ class TestBehaviorActionServer(unittest.TestCase):
         server = self._make_server(_FakeBehaviorLibrary())
         goal = _FakeGoal()
         server._current_goal = goal
-        server._requested_behavior_id = 77
+        server._requested_execution_id = 77
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.WARNING, behavior_id=77, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.WARNING, execution_id=77, args=[]))
 
         self.assertEqual(0, goal.aborted_count)
         self.assertEqual('', server.outcome)
         self.assertTrue(server.running)
-        self.assertEqual(77, server._requested_behavior_id)
+        self.assertEqual(77, server._requested_execution_id)
 
     def test_status_cb_aborts_matching_prestart_error(self):
         """Abort the accepted goal only when ERROR matches the pending requested behavior id."""
         server = self._make_server(_FakeBehaviorLibrary())
         goal = _FakeGoal()
         server._current_goal = goal
-        server._requested_behavior_id = 77
+        server._requested_execution_id = 77
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.ERROR, behavior_id=77, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.ERROR, execution_id=77, args=[]))
 
         self.assertEqual(1, goal.aborted_count)
         self.assertEqual('error', server.outcome)
         self.assertFalse(server.running)
-        self.assertIsNone(server._requested_behavior_id)
-        self.assertIsNone(server._active_behavior_id)
+        self.assertIsNone(server._requested_execution_id)
+        self.assertIsNone(server._active_execution_id)
 
     def test_status_cb_aborts_matching_prestart_failed(self):
         """Abort the accepted goal when FAILED matches the pending requested behavior id."""
         server = self._make_server(_FakeBehaviorLibrary())
         goal = _FakeGoal()
         server._current_goal = goal
-        server._requested_behavior_id = 77
+        server._requested_execution_id = 77
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.FAILED, behavior_id=77, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.FAILED, execution_id=77, args=[]))
 
         self.assertEqual(1, goal.aborted_count)
         self.assertEqual('failed', server.outcome)
         self.assertFalse(server.running)
-        self.assertIsNone(server._requested_behavior_id)
-        self.assertIsNone(server._active_behavior_id)
+        self.assertIsNone(server._requested_execution_id)
+        self.assertIsNone(server._active_execution_id)
 
     def test_status_cb_ignores_unrelated_prestart_error(self):
         """Ignore ERROR statuses that do not belong to the currently pending behavior request."""
         server = self._make_server(_FakeBehaviorLibrary())
         goal = _FakeGoal()
         server._current_goal = goal
-        server._requested_behavior_id = 77
+        server._requested_execution_id = 77
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.ERROR, behavior_id=88, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.ERROR, execution_id=88, args=[]))
 
         self.assertEqual(0, goal.aborted_count)
         self.assertEqual('', server.outcome)
         self.assertTrue(server.running)
-        self.assertEqual(77, server._requested_behavior_id)
+        self.assertEqual(77, server._requested_execution_id)
         self.assertEqual(1, len(server._node.get_logger().warnings))
 
     def test_status_cb_ignores_unrelated_prestart_failed(self):
@@ -574,15 +600,15 @@ class TestBehaviorActionServer(unittest.TestCase):
         server = self._make_server(_FakeBehaviorLibrary())
         goal = _FakeGoal()
         server._current_goal = goal
-        server._requested_behavior_id = 77
+        server._requested_execution_id = 77
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.FAILED, behavior_id=88, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.FAILED, execution_id=88, args=[]))
 
         self.assertEqual(0, goal.aborted_count)
         self.assertEqual('', server.outcome)
         self.assertTrue(server.running)
-        self.assertEqual(77, server._requested_behavior_id)
+        self.assertEqual(77, server._requested_execution_id)
         self.assertEqual(1, len(server._node.get_logger().warnings))
 
     def test_status_cb_ignores_unrelated_running_error(self):
@@ -591,10 +617,10 @@ class TestBehaviorActionServer(unittest.TestCase):
         goal = _FakeGoal()
         server._current_goal = goal
         server._behavior_started = True
-        server._active_behavior_id = 51
+        server._active_execution_id = 51
         server.running = True
 
-        server._status_cb(SimpleNamespace(code=BEStatus.ERROR, behavior_id=99, args=[]))
+        server._status_cb(SimpleNamespace(code=BEStatus.ERROR, execution_id=99, args=[]))
 
         self.assertEqual(0, goal.aborted_count)
         self.assertEqual('', server.outcome)

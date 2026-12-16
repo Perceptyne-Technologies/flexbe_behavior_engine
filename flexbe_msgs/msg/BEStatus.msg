@@ -18,6 +18,7 @@ uint8 STOPPED = 40
 
 builtin_interfaces/Time stamp
 int32 behavior_id  # id (checksum) of particular behavior encoding
+string execution_id  # run this status belongs to (BehaviorSelection.execution_id); empty for READY
 uint8 code
 
 string[] args

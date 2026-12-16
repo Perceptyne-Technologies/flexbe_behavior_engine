@@ -168,6 +168,29 @@ class TestLoggerLifecycle(unittest.TestCase):
         self.assertIsNone(Logger._pub)
         self.assertIsNone(Logger._node)
 
+    def test_execution_id_tags_published_and_local_logs(self):
+        """While a run's id is set, BehaviorLog carries it and local lines start with '[<id>] '."""
+        node = _FakeNode()
+        Logger.initialize(node)
+        published = []
+        Logger._pub = type('_Pub', (), {'publish': lambda _self, msg: published.append(msg)})()
+
+        with patch('flexbe_core.logger._rclpy.rclpy_logging_rcutils_log') as log_call:
+            Logger.set_execution_id('run_0123456789ab')
+            Logger.loginfo('step done')
+            Logger.set_execution_id('')
+            Logger.loginfo('idle')
+
+        self.assertEqual([m.execution_id for m in published], ['run_0123456789ab', ''])
+        self.assertEqual([c[0][2] for c in log_call.call_args_list], ['[run_0123456789ab] step done', 'idle'])
+
+    def test_shutdown_clears_execution_id(self):
+        """A new node must not inherit the last run's id."""
+        Logger.initialize(_FakeNode())
+        Logger.set_execution_id('run_0123456789ab')
+        Logger.shutdown()
+        self.assertEqual(Logger._execution_id, '')
+
     def test_localinfo_throttle_reuses_last_logged_window(self):
         """Local throttle should suppress repeated terminal info logs in the throttle window."""
         node = _FakeNode()
