@@ -6,6 +6,7 @@ string behavior_name
 # optional id for this run, carried on every status and log message of the run;
 # empty: the action server generates one
 string execution_id
+string start_state  # path of the state to start at; empty: the initial state
 
 # optional list of behavior parameters
 string[] arg_keys

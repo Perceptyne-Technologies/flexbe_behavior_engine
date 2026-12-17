@@ -177,6 +177,7 @@ class BehaviorActionServer:
             # statuses are matched to this goal by it (the code checksum is the same for every run
             # of an unchanged behavior, so a late status of the previous run could pass for ours).
             be_selection.execution_id = goal.execution_id or f'flexbe_{uuid.uuid4().hex[:12]}'
+            be_selection.start_state = goal.start_state
 
             # check for local modifications of the behavior to send them to the onboard behavior
             be_filepath_new = self._behavior_lib.get_sourcecode_filepath(be_key)

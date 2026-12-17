@@ -54,6 +54,7 @@ except ImportError:
 from flexbe_core import BehaviorLibrary, Logger, MIN_UI_VERSION
 from flexbe_core.core import BehaviorLoadError, ProxyError, ShutdownError, SyncError, TransitionError
 from flexbe_core.core import map_exception_to_bestatus
+from flexbe_core.core.lockable_state_machine import LockableStateMachine
 from flexbe_core.core.state_machine import StateMachine
 from flexbe_core.core.topics import Topics
 from flexbe_core.proxy import ProxyPublisher, ProxySubscriberCached
@@ -452,6 +453,12 @@ class FlexbeOnboard(Node):
             try:
                 Logger.loginfo('Onboard Behavior Engine starting [%s : %s]' % (be.name, beh_sel_msg.behavior_id))
                 be.confirm()
+                if beh_sel_msg.start_state:  # start at this state instead of the initial one
+                    if beh_sel_msg.start_state in (be.state_map_items or [(), ()])[1]:
+                        LockableStateMachine.set_path_for_switch(beh_sel_msg.start_state)
+                        Logger.loginfo(f'Starting at {beh_sel_msg.start_state}')
+                    else:
+                        raise ValueError(f'start_state {beh_sel_msg.start_state} is not a state of {be.name}')
                 self._run_state_event.set()
                 Logger.localinfo(f'    behavior {be.name}: {be.beh_id} confirmation.')
 

@@ -81,22 +81,38 @@ class LockableStateMachine(RosStateMachine):
 
     # for switching
 
-    def execute(self, userdata):
-        """Execute lockable SM logic."""
+    def _jump_on_switch_path(self):
+        """Make the child on the switch path current; clear the path once its target is reached."""
         switch_path = LockableStateMachine.path_for_switch
         switch_segments = LockableStateMachine.path_for_switch_segments
-        if switch_path is not None and switch_segments is not None:
-            local_segments = self.path_segments
-            if switch_segments == local_segments:
-                LockableStateMachine.clear_path_for_switch()
-            elif switch_segments[:len(local_segments)] == local_segments:
-                relative_segments = switch_segments[len(local_segments):]
-                if relative_segments:
-                    wanted_state = relative_segments[0]
-                    if wanted_state in self._labels:
-                        self._current_state = self._labels[wanted_state]
-                        if len(relative_segments) == 1:
-                            LockableStateMachine.clear_path_for_switch()
+        if switch_path is None or switch_segments is None:
+            return False
+        local_segments = self.path_segments
+        if switch_segments == local_segments:
+            LockableStateMachine.clear_path_for_switch()
+        elif switch_segments[:len(local_segments)] == local_segments:
+            relative_segments = switch_segments[len(local_segments):]
+            if relative_segments:
+                wanted_state = relative_segments[0]
+                if wanted_state in self._labels:
+                    self._current_state = self._labels[wanted_state]
+                    if len(relative_segments) == 1:
+                        LockableStateMachine.clear_path_for_switch()
+                    return True
+        return False
+
+    def on_enter(self, userdata):
+        """Enter at the child on the switch path, if any (a run started at a given state)."""
+        super().on_enter(userdata)
+        if self._jump_on_switch_path():
+            self._invalidate_deep_states_cache()
+            self._current_state._entering = True
+
+    def execute(self, userdata):
+        """Execute lockable SM logic."""
+        # On entry on_enter applies the switch path: doing it here first would be undone by on_enter.
+        if not self._entering:
+            self._jump_on_switch_path()
         return super().execute(userdata)
 
     def replace_userdata(self, userdata):

@@ -429,6 +429,46 @@ class TestCore(unittest.TestCase):
         PreemptableState.preempt = False
         self.node.get_logger().info('test_preemptable_state - OK! ')
 
+    def _start_at(self, path):
+        """Run A -> B(B1 -> B2) -> C, entering at path; return the states, the outcome and the root."""
+        from flexbe_core.core.lockable_state_machine import LockableStateMachine
+        states = {k: CoreTestState() for k in ('A', 'B1', 'B2', 'C')}
+        for st in states.values():
+            st.result = 'done'
+        sub = OperatableStateMachine(outcomes=['done', 'error'])
+        with sub:
+            OperatableStateMachine.add('B1', states['B1'], transitions={'done': 'B2', 'error': 'error'})
+            OperatableStateMachine.add('B2', states['B2'], transitions={'done': 'done', 'error': 'error'})
+        root = OperatableStateMachine(outcomes=['done', 'error'])
+        with root:
+            OperatableStateMachine.add('A', states['A'], transitions={'done': 'B', 'error': 'error'})
+            OperatableStateMachine.add('B', sub, transitions={'done': 'C', 'error': 'error'})
+            OperatableStateMachine.add('C', states['C'], transitions={'done': 'done', 'error': 'error'})
+        LockableStateMachine.set_path_for_switch(path)
+        outcome = None
+        for _ in range(20):
+            outcome = root.execute(None)
+            if outcome is not None:
+                break
+        return states, outcome, LockableStateMachine.path_for_switch
+
+    def test_start_at_given_state(self):
+        """A run started at a path skips the states before it, at any depth, then runs on normally."""
+        states, outcome, left = self._start_at('/C')
+        self.assertEqual((outcome, left), ('done', None))
+        self.assertEqual([states[k].count for k in ('A', 'B1', 'B2', 'C')], [0, 0, 0, 1])
+
+        states, outcome, left = self._start_at('/B/B2')
+        self.assertEqual((outcome, left), ('done', None))
+        self.assertEqual([states[k].count for k in ('A', 'B1', 'B2', 'C')], [0, 0, 1, 1])
+
+        states, outcome, left = self._start_at('/B')  # a container starts at its own first state
+        self.assertEqual((outcome, left), ('done', None))
+        self.assertEqual([states[k].count for k in ('A', 'B1', 'B2', 'C')], [0, 1, 1, 1])
+
+        states, outcome, left = self._start_at(None)  # normal run
+        self.assertEqual([states[k].count for k in ('A', 'B1', 'B2', 'C')], [1, 1, 1, 1])
+
     def test_lockable_state(self):
         """Test lockable state."""
         self.node.get_logger().info('test_lockable_state ... ')
