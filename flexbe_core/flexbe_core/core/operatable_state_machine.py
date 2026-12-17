@@ -35,6 +35,7 @@ import traceback
 
 from flexbe_core.core.exceptions import StateError, StateMachineError, UserDataError
 from flexbe_core.core.operatable_state import OperatableState
+from flexbe_core.core.preemptable_state import PreemptableState
 from flexbe_core.core.preemptable_state_machine import PreemptableStateMachine
 from flexbe_core.core.ros_state import RosState
 from flexbe_core.core.state import State
@@ -232,6 +233,11 @@ class OperatableStateMachine(PreemptableStateMachine):
         if self._is_controlled and self._last_requested_outcome is not None:
             # We have already processed the current state and received an outcome
             # We are waiting on outcome confirmation from the OCS
+            if PreemptableState.preempt:
+                # None of our states runs while we wait, so none would see the stop: end here (on_exit
+                # withdraws the outcome request).
+                self._last_outcome = State._preempted_name
+                return State._preempted_name
             Logger.loginfo_throttle(2.0, f"OSM '{self.path}' is waiting on user to confirm outcome")
             return None
 

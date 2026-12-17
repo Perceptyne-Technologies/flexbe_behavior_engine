@@ -121,6 +121,10 @@ class ConcurrencyContainer(OperatableStateMachine):
         self._current_state = []  # Concurrency container has multiple active states so use list
 
         self._manual_transition_requested = None
+        if self._is_controlled and self._last_requested_outcome is not None and PreemptableState.preempt:
+            # Waiting for our outcome to be confirmed: the branches are done, so none would see the stop.
+            self._last_outcome = State._preempted_name
+            return State._preempted_name
         if self._is_controlled:
             # Special handling in concurrency container - can be either ConcurrencyContainer or one of several internal states.
             command_msg = self._sub.peek_if_buffered(Topics._CMD_TRANSITION_TOPIC)
