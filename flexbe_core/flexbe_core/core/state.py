@@ -43,10 +43,22 @@ def _remove_duplicates(input_list):
 
 
 class _CheckedConstruction(type):
-    """Check a state's constructor arguments against the type hints of its __init__ (after __init__ ran)."""
+    """
+    Check a state's constructor arguments against the type hints of its __init__.
+
+    The check runs after __init__, so tools that construct a state with placeholder arguments to read its
+    interface (FlexBE's web UI stubs EventState.__init__ and stops it with NotImplementedError) still work.
+    If __init__ itself fails, a wrongly typed argument is reported instead of whatever error it caused.
+    """
 
     def __call__(cls, *args, **kwargs):
-        instance = super().__call__(*args, **kwargs)
+        try:
+            instance = super().__call__(*args, **kwargs)
+        except NotImplementedError:
+            raise
+        except Exception as error:
+            check_parameters(cls, args, kwargs, cause=error)
+            raise
         check_parameters(cls, args, kwargs)
         return instance
 

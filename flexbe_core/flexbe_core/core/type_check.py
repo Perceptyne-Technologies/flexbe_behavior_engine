@@ -63,7 +63,7 @@ def _hints_of(init):
     return _init_hints[init]
 
 
-def check_parameters(cls, args, kwargs):
+def check_parameters(cls, args, kwargs, cause=None):
     """Check the arguments a state was constructed with against the type hints of its __init__."""
     found = _hints_of(cls.__init__)
     if found is None:
@@ -76,7 +76,7 @@ def check_parameters(cls, args, kwargs):
     for name, value in bound.arguments.items():
         if name in hints and not matches(value, hints[name]):
             raise TypeError(f"{cls.__name__}: parameter '{name}' must be {type_name(hints[name])}, "
-                            f'got {describe(value)}')
+                            f'got {describe(value)}') from cause
 
 
 def check_key_types(key_types, owner):

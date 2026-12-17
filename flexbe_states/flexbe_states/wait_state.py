@@ -42,7 +42,7 @@ class WaitState(EventState):
     <= done                Indicates that the wait time has elapsed.
     """
 
-    def __init__(self, wait_time):
+    def __init__(self, wait_time: float):
         """Initialize the WaitState."""
         super(WaitState, self).__init__(outcomes=['done'])
         self._wait = wait_time

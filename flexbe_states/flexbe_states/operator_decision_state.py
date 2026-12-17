@@ -29,6 +29,8 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 """OperatorDecisionState."""
+from typing import Optional
+
 from flexbe_core import EventState, Logger
 
 
@@ -48,7 +50,7 @@ class OperatorDecisionState(EventState):
                                 Will be returned if the level of autonomy is high enough.
     """
 
-    def __init__(self, outcomes, hint=None, suggestion=None):
+    def __init__(self, outcomes: list[str], hint: Optional[str] = None, suggestion: Optional[str] = None):
         """Initialize OperatorDecisionState instance."""
         super(OperatorDecisionState, self).__init__(outcomes=outcomes)
         self._hint = hint

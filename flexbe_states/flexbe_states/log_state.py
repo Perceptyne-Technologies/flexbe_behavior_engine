@@ -44,7 +44,7 @@ class LogState(EventState):
     <= done                 Indicates that the message has been logged.
     """
 
-    def __init__(self, text, severity=Logger.REPORT_HINT):
+    def __init__(self, text, severity: int = Logger.REPORT_HINT):  # text: any value is logged as str(text), untyped
         super(LogState, self).__init__(outcomes=['done'])
         self._text = text
         self._severity = severity

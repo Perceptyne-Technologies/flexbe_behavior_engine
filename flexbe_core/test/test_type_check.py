@@ -53,6 +53,31 @@ class TestParameters(unittest.TestCase):
             self.assertIn(message, str(err.exception))
             self.assertIn('Typed:', str(err.exception))
 
+    def test_type_error_reported_when_init_fails_on_the_bad_value(self):
+        """A bad value that breaks __init__ itself is reported as the type error, chained to what it broke."""
+
+        class Casting(State):
+            """Casts its parameter."""
+
+            def __init__(self, timeout: float = 1.0):
+                """Initialize."""
+                super().__init__(outcomes=['done'])
+                self.timeout = float(timeout)
+
+        with self.assertRaisesRegex(TypeError, "parameter 'timeout' must be float, got 'ten'") as err:
+            Casting(timeout='ten')
+        self.assertIsInstance(err.exception.__cause__, ValueError)
+
+        class Probe(State):
+            """Stops construction the way FlexBE's web UI probe does."""
+
+            def __init__(self, timeout: float = 1.0):
+                """Initialize."""
+                raise NotImplementedError
+
+        with self.assertRaises(NotImplementedError):
+            Probe('timeout')  # placeholder arguments: not type-checked
+
     def test_positional_argument_checked(self):
         """Test positional argument checked."""
         with self.assertRaises(TypeError):
