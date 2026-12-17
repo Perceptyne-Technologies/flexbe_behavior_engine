@@ -165,7 +165,8 @@ class StateMachine(State):
     def _execute_current_state(self):
         """Execute the currently active state in this SM."""
         with UserData(reference=self._userdata, remap=self._remappings[self._current_state.name],
-                      input_keys=self._current_state.input_keys, output_keys=self._current_state.output_keys
+                      input_keys=self._current_state.input_keys, output_keys=self._current_state.output_keys,
+                      key_types=getattr(self._current_state, 'key_types', None)
                       ) as userdata:
             self._current_state._inner_sync_request = False  # clear any prior downstream sync request
             outcome = self._current_state.execute(userdata)

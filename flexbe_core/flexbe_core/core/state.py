@@ -31,6 +31,7 @@
 
 """Basic FlexBE State."""
 from flexbe_core.core.exceptions import StateError
+from flexbe_core.core.type_check import check_key_types, check_parameters
 
 
 def _remove_duplicates(input_list):
@@ -41,7 +42,16 @@ def _remove_duplicates(input_list):
     return output_list
 
 
-class State:
+class _CheckedConstruction(type):
+    """Check a state's constructor arguments against the type hints of its __init__ (after __init__ ran)."""
+
+    def __call__(cls, *args, **kwargs):
+        instance = super().__call__(*args, **kwargs)
+        check_parameters(cls, args, kwargs)
+        return instance
+
+
+class State(metaclass=_CheckedConstruction):
     """Basic FlexBE State."""
 
     _preempted_name = 'preempted'  # Define name here, but handle logic in derived class
@@ -52,6 +62,9 @@ class State:
         io_keys = kwargs.get('io_keys', [])
         self._input_keys = _remove_duplicates(kwargs.get('input_keys', []) + io_keys)
         self._output_keys = _remove_duplicates(kwargs.get('output_keys', []) + io_keys)
+        # Optional types of userdata keys, e.g. key_types={'slot': int}; checked when the key is read or written.
+        self._key_types = kwargs.get('key_types') or {}
+        check_key_types(self._key_types, type(self).__name__)
         # properties of instances of a state machine
         self._name = None
         self._parent = None
@@ -87,6 +100,11 @@ class State:
     def output_keys(self):
         """Return output userdata keys."""
         return self._output_keys
+
+    @property
+    def key_types(self):
+        """Return declared userdata key types (key name to type)."""
+        return getattr(self, '_key_types', {})  # {} for subclasses that skip State.__init__
 
     # instance properties
 
