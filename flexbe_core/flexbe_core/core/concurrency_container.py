@@ -192,7 +192,8 @@ class ConcurrencyContainer(OperatableStateMachine):
                         state._manual_transition_requested = outcome
                         self._returned_outcomes[state.name] = outcome
                         with UserData(reference=self._userdata, remap=self._remappings[state.name],
-                                      input_keys=state.input_keys, output_keys=state.output_keys) as userdata:
+                                      input_keys=state.input_keys, output_keys=state.output_keys,
+                                      key_types=getattr(state, 'key_types', None)) as userdata:
                             Logger.localinfo(f"ConcurrencyContainer '{self}' manual transition"
                                              f" '{outcome}' and on exit for '{state}'")
                             state.on_exit(userdata)
@@ -289,7 +290,8 @@ class ConcurrencyContainer(OperatableStateMachine):
         result = None
         try:
             with UserData(reference=self._userdata, remap=self._remappings[state.name],
-                          input_keys=state.input_keys, output_keys=state.output_keys) as userdata:
+                          input_keys=state.input_keys, output_keys=state.output_keys,
+                          key_types=getattr(state, 'key_types', None)) as userdata:
                 state._inner_sync_request = False  # clear any prior sync on call to individual state
                 if force_exit:
                     if state._exited:

@@ -519,6 +519,7 @@ class OperatableStateMachine(PreemptableStateMachine):
             with UserData(reference=self._userdata,
                           input_keys=self._current_state.input_keys,
                           output_keys=self._current_state.output_keys,
+                          key_types=getattr(self._current_state, 'key_types', None),
                           remap=self._remappings[self._current_state.name]) as udata:
                 # Pass userdata to internal states matching as defined in state_machine
                 self._current_state.on_exit(udata)

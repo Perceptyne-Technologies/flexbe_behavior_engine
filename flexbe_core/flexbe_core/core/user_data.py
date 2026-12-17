@@ -33,14 +33,16 @@
 from copy import deepcopy
 
 from flexbe_core.core.exceptions import UserDataError
+from flexbe_core.core.type_check import describe, matches, type_name
 
 
 class UserData:
     """UserData Class."""
 
-    def __init__(self, reference=None, input_keys=None, output_keys=None, remap=None):
+    def __init__(self, reference=None, input_keys=None, output_keys=None, remap=None, key_types=None):
         """Initialize UserData instance."""
         self._data = {}
+        self._key_types = key_types or {}
         self._reference = reference if reference is not None else {}
         self._input_keys = input_keys
         self._output_keys = output_keys
@@ -71,6 +73,7 @@ class UserData:
                                 if self._input_keys is not None and key not in self._input_keys else
                                 "No data found for key '%s'" % key)
         value = self._reference[self._remap.get(key, key)]
+        self._check_type(key, value, 'read')
         if self._output_keys is not None and key not in self._output_keys:
             # Protect input-only data from in-place mutation leaking back into the shared reference.
             value = deepcopy(value)
@@ -78,7 +81,15 @@ class UserData:
             self._hashes[key] = hash(repr(value))
         return value
 
+    def _check_type(self, key, value, what):
+        if key in self._key_types and not matches(value, self._key_types[key]):
+            source = self._remap.get(key, key)
+            raise UserDataError(f"Userdata key '{key}'" + (f" (mapped to '{source}')" if source != key else '')
+                                + f' {what} as {describe(value)}, but it is declared'
+                                + f' {type_name(self._key_types[key])}')
+
     def __setitem__(self, key, value):
+        self._check_type(key, value, 'written')
         if self._output_keys is not None and key in self._output_keys:
             self._reference[self._remap.get(key, key)] = value
         self._data[key] = value

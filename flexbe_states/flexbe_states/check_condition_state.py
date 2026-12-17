@@ -49,7 +49,7 @@ class CheckConditionState(EventState):
     <= false                    Returned if the condition evaluates to False
     """
 
-    def __init__(self, predicate):
+    def __init__(self, predicate):  # a callable or its source text: deliberately untyped
         """Initialize state."""
         super(CheckConditionState, self).__init__(outcomes=['true', 'false'],
                                                   input_keys=['input_value'])
